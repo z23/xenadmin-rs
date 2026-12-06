@@ -2062,13 +2062,20 @@ async fn run(
             }
             Err(error) => error,
         };
+        let mut error = error;
         let protocol_fault = matches!(error, Error::Protocol(_) | Error::InventoryNumber { .. });
         if protocol_fault {
             protocol_failures = protocol_failures.saturating_add(1);
         }
-        let retry = error.retryable() || (protocol_fault && protocol_failures <= 3);
+        let mut retry = error.retryable() || (protocol_fault && protocol_failures <= 3);
         if let Error::Coordinator(endpoint) = &error {
-            options = options.for_endpoint(endpoint.clone());
+            match options.for_endpoint(endpoint.clone()) {
+                Ok(next) => options = next,
+                Err(downgrade) => {
+                    error = downgrade;
+                    retry = false;
+                }
+            }
         } else if matches!(
             error,
             Error::Transport | Error::Timeout | Error::Http(502..=504)
@@ -2082,7 +2089,13 @@ async fn run(
                 .map_or(0, |position| {
                     (position + 1) % options.fallback_endpoints.len()
                 });
-            options = options.for_endpoint(options.fallback_endpoints[next].clone());
+            match options.for_endpoint(options.fallback_endpoints[next].clone()) {
+                Ok(next_options) => options = next_options,
+                Err(downgrade) => {
+                    error = downgrade;
+                    retry = false;
+                }
+            }
         }
         let previous = sender.borrow().clone();
         sender.send_replace(Arc::new(ConnectionSnapshot {

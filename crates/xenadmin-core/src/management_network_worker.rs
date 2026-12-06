@@ -254,7 +254,7 @@ impl ResourceRequest {
         }
 
         let inputs=self.management.as_ref().ok_or(Error::Protocol("Recovery authentication context unavailable; configuration observed but the recovery route remains unverified"))?;
-        let options = inputs.options.for_endpoint(plan.recovery.clone());
+        let options = inputs.options.for_endpoint(plan.recovery.clone())?;
         let recovery = tokio::select! {_=c.cancelled()=>return Err(Error::Closed),v=Session::login_bound(&options,&inputs.credentials,&plan.certificate)=>v?};
         let verification = tokio::select! {_=c.cancelled()=>Err(Error::Closed),v=async {management::verify(&recovery,&self.record).await?;if management::unique_certificate(&recovery,plan.host).await?!=plan.certificate{return Err(Error::Protocol("Reviewed host certificate changed during recovery verification"));}Ok(())}=>v};
         let _ = tokio::time::timeout(Duration::from_secs(2), recovery.logout()).await;

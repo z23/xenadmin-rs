@@ -496,7 +496,9 @@ mod tests {
             )
             .unwrap();
         assert_ne!(first, options.authority_key(&credentials, b"test-salt"));
-        let redirected = options.for_endpoint(Endpoint::parse("member.example").unwrap());
+        let redirected = options
+            .for_endpoint(Endpoint::parse("member.example").unwrap())
+            .unwrap();
         assert_eq!(
             options.connection_route(&options.endpoint).unwrap(),
             redirected.connection_route(&redirected.endpoint).unwrap()

@@ -32,7 +32,7 @@ impl ResourceRequest {
         } else {
             p.temporary_endpoint.clone()
         };
-        let options = inputs.options.for_endpoint(endpoint);
+        let options = inputs.options.for_endpoint(endpoint)?;
         let recovery = tokio::select! {_=c.cancelled()=>return Err(Error::Closed),v=Session::login_bound(&options,&inputs.credentials,&p.certificate)=>v?};
         let result = tokio::select! {_=c.cancelled()=>Err(Error::Closed),v=async{
             backend::verify(&recovery,p,prefix).await?;

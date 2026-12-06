@@ -49,6 +49,9 @@ impl Endpoint {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
+    pub fn is_https(&self) -> bool {
+        self.0.scheme() == "https"
+    }
     pub(crate) fn rpc_url(&self) -> Url {
         self.0.join("jsonrpc").expect("validated base URL")
     }
@@ -249,7 +252,10 @@ impl ConnectionOptions {
         digest.finalize().into()
     }
 
-    pub(crate) fn for_endpoint(&self, endpoint: Endpoint) -> Self {
+    pub(crate) fn for_endpoint(&self, endpoint: Endpoint) -> Result<Self, Error> {
+        if self.endpoint.is_https() && !endpoint.is_https() {
+            return Err(Error::InvalidEndpoint);
+        }
         let mut options = self.clone();
         if let Some(fingerprint) = &self.certificate_fingerprint {
             options
@@ -261,7 +267,7 @@ impl ConnectionOptions {
                 options.additional_pins.get(endpoint.as_str()).cloned();
         }
         options.endpoint = endpoint;
-        options
+        Ok(options)
     }
     pub(crate) fn client(&self) -> Result<reqwest::Client, Error> {
         self.client_with_peer_identity(None)
@@ -428,18 +434,21 @@ mod tests {
         assert!(
             options
                 .for_endpoint(Endpoint::parse("https://third.example").unwrap())
+                .unwrap()
                 .certificate_fingerprint
                 .is_none()
         );
         assert!(
             options
                 .for_endpoint(Endpoint::parse("https://first.example:444").unwrap())
+                .unwrap()
                 .certificate_fingerprint
                 .is_none()
         );
         assert_eq!(
             options
                 .for_endpoint(Endpoint::parse("https://second.example").unwrap())
+                .unwrap()
                 .certificate_fingerprint
                 .unwrap()
                 .to_string(),
@@ -453,19 +462,38 @@ mod tests {
         let mut options = ConnectionOptions::new(member.clone());
         options.certificate_fingerprint = Some("aa".repeat(32).parse().unwrap());
         options.add_host_certificate(coordinator.clone(), "bb".repeat(32).parse().unwrap());
-        let redirected = options.for_endpoint(coordinator);
+        let redirected = options.for_endpoint(coordinator).unwrap();
         assert_eq!(
             redirected.certificate_fingerprint.unwrap(),
             "bb".repeat(32).parse().unwrap()
         );
         let returned = options
             .for_endpoint(Endpoint::parse("https://coordinator.example").unwrap())
-            .for_endpoint(member);
+            .unwrap()
+            .for_endpoint(member)
+            .unwrap();
         assert_eq!(
             returned.certificate_fingerprint.unwrap(),
             "aa".repeat(32).parse().unwrap()
         );
         assert!(!returned.accept_invalid_certificates);
+    }
+    #[test]
+    fn for_endpoint_refuses_https_to_http_downgrade_even_on_loopback() {
+        let https = ConnectionOptions::new(Endpoint::parse("https://127.0.0.1:4443").unwrap());
+        for cleartext in ["http://127.0.0.1:8080", "http://[::1]:8080"] {
+            let Err(err) = https.for_endpoint(Endpoint::parse(cleartext).unwrap()) else {
+                panic!("cleartext downgrade must be refused: {cleartext}");
+            };
+            assert!(matches!(err, Error::InvalidEndpoint), "{cleartext}: {err}");
+        }
+        let loopback_http =
+            ConnectionOptions::new(Endpoint::parse("http://127.0.0.1:8080").unwrap());
+        assert!(
+            loopback_http
+                .for_endpoint(Endpoint::parse("http://127.0.0.1:8081").unwrap())
+                .is_ok()
+        );
     }
     #[test]
     fn endpoints_reject_embedded_secrets_and_remote_plaintext() {
