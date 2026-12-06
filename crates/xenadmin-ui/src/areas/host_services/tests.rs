@@ -995,7 +995,7 @@ fn only_finished_unsucceeded_uncleaned_records_offer_the_cleanup() {
         })
     );
     assert!(editor(&h).password.is_empty());
-    assert!(h.has_text(&format!("Remove retained Secret {secret}")));
+    assert!(h.has_text(&format!("Remove retained Secret {}", secret.canonical())));
     assert!(h.has_text(&format!("Original operation {}", failed.id)));
     assert!(h.has_text(power::CLEANUP_EFFECT));
     assert!(h.find(permissions::REVIEW_KEY).is_some());

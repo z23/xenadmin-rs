@@ -55,14 +55,42 @@ pub(super) fn rpc(
         v["uuid"] = json!(uuid(30));
         v["currently_attached"] = json!(false);
         if v["device_config"].get("password_secret").is_some() {
-            v["device_config"]["password_secret"] =
-                json!(uuid(if fault == "reuse-secret" { 50 } else { 51 }).to_string());
-            d.insert("OpaqueRef:secret:new".into(), json!({"uuid":uuid(51)}));
+            let new_secret = if fault.starts_with("secret-consumer-") {
+                uuid(0xab)
+            } else {
+                uuid(51)
+            };
+            v["device_config"]["password_secret"] = json!(if fault == "reuse-secret" {
+                uuid(50).to_string()
+            } else {
+                new_secret.to_string()
+            });
+            d.insert("OpaqueRef:secret:new".into(), json!({"uuid": new_secret}));
         }
         d.insert("OpaqueRef:PBD:new".into(), v);
         if fault == "secret-consumer" {
             d.get_mut("OpaqueRef:SR:s").unwrap()["sm_config"]["password_secret"] =
                 json!(uuid(51).to_string());
+        } else if fault == "secret-consumer-pbd-urn" {
+            d.insert(
+                "OpaqueRef:PBD:other".into(),
+                json!({
+                    "uuid": uuid(31),
+                    "host": "OpaqueRef:host:other",
+                    "SR": "OpaqueRef:SR:other",
+                    "currently_attached": false,
+                    "device_config": {"password_secret": format!("urn:uuid:{}", uuid(0xab))}
+                }),
+            );
+        } else if fault == "secret-consumer-sr-upper" {
+            d.get_mut("OpaqueRef:SR:s").unwrap()["sm_config"]["password_secret"] =
+                json!(uuid(0xab).to_string().to_ascii_uppercase());
+        } else if fault == "secret-consumer-sr-simple" {
+            d.get_mut("OpaqueRef:SR:s").unwrap()["sm_config"]["password_secret"] =
+                json!(uuid(0xab).simple().to_string());
+        } else if fault == "secret-consumer-host-braced" {
+            d.get_mut("OpaqueRef:host:j").unwrap()["power_on_config"] =
+                json!({"power_on_password_secret": format!("{{{}}}", uuid(0xab))});
         }
 
         d.get_mut("OpaqueRef:SR:s").unwrap()["PBDs"]
@@ -328,7 +356,15 @@ async fn missing_repair_refuses_custom_config_duplicate_pair_and_changed_source(
 }
 #[tokio::test]
 async fn result_or_secret_rebinding_never_plugs_unproven_attachment() {
-    for fault in ["existing-result", "reuse-secret", "secret-consumer"] {
+    for fault in [
+        "existing-result",
+        "reuse-secret",
+        "secret-consumer",
+        "secret-consumer-pbd-urn",
+        "secret-consumer-sr-upper",
+        "secret-consumer-sr-simple",
+        "secret-consumer-host-braced",
+    ] {
         let f = fixture(fault, true).await;
         let dir = tempfile::tempdir().unwrap();
         let r = execute(&f, dir.path(), repair(true)).await;

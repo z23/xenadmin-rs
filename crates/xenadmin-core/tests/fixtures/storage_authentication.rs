@@ -821,7 +821,7 @@ async fn storage_cleanup_spelling(spelling: &str) -> String {
     history_state(&c, r.id, |r| r.state.terminal()).await;
     let id = r.storage_secrets[0].secret;
     data.lock().unwrap().get_mut("SR").unwrap()["sm_config"] =
-        json!({"held-secret": spelled(&id.to_string(), spelling)});
+        json!({"held-secret": spelled(&id.canonical(), spelling)});
     let cleanup = c
         .submit_resource(
             OperationId::new(),
