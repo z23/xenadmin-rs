@@ -105,63 +105,9 @@ impl AsyncRead for Reader {
     }
 }
 pub(crate) fn rewrite_host(endpoint: &Endpoint, address: &str) -> Result<Endpoint, Error> {
-    let mut target = url::Url::parse(endpoint.as_str()).map_err(|_| Error::TransferEndpoint)?;
-    if same_host(&target, address) {
-        return Ok(endpoint.clone());
-    }
-    if let Some(ip) = ip_address(address) {
-        target
-            .set_ip_host(ip)
-            .map_err(|_| Error::TransferEndpoint)?;
-    } else if is_hostname(address) {
-        target
-            .set_host(Some(address))
-            .map_err(|_| Error::TransferEndpoint)?;
-    } else {
-        return Err(Error::TransferEndpoint);
-    }
-    target
-        .set_scheme("https")
-        .map_err(|_| Error::TransferEndpoint)?;
-    target
-        .set_port(Some(443))
-        .map_err(|_| Error::TransferEndpoint)?;
-    let rewritten = Endpoint::parse(target.as_str()).map_err(|_| Error::TransferEndpoint)?;
-    let checked = url::Url::parse(rewritten.as_str()).map_err(|_| Error::TransferEndpoint)?;
-    if !same_host(&checked, address) {
-        return Err(Error::TransferEndpoint);
-    }
-    Ok(rewritten)
-}
-fn ip_address(address: &str) -> Option<std::net::IpAddr> {
-    if let Ok(ip) = address.parse() {
-        return Some(ip);
-    }
-    address
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-        .and_then(|inner| inner.parse().ok())
-}
-fn is_hostname(address: &str) -> bool {
-    !address.is_empty()
-        && address.len() <= 253
-        && !address.contains('/')
-        && address
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-}
-fn same_host(url: &url::Url, address: &str) -> bool {
-    let Some(host) = url.host() else {
-        return false;
-    };
-    if let Some(ip) = ip_address(address) {
-        return match (host, ip) {
-            (url::Host::Ipv4(found), std::net::IpAddr::V4(want)) => found == want,
-            (url::Host::Ipv6(found), std::net::IpAddr::V6(want)) => found == want,
-            _ => false,
-        };
-    }
-    matches!(host, url::Host::Domain(name) if name == address)
+    endpoint
+        .with_https_host(address)
+        .map_err(|_| Error::TransferEndpoint)
 }
 fn url(
     endpoint: &Endpoint,

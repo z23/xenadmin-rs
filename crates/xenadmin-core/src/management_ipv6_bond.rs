@@ -454,9 +454,7 @@ pub(crate) fn endpoint(
     base: &crate::Endpoint,
     address: std::net::IpAddr,
 ) -> Result<crate::Endpoint, Error> {
-    let mut u = url::Url::parse(base.as_str()).map_err(|_| Error::InvalidEndpoint)?;
-    u.set_ip_host(address).map_err(|_| Error::InvalidEndpoint)?;
-    crate::Endpoint::parse(u.as_str())
+    base.with_ip_host(address)
 }
 pub(crate) fn validate_record(r: &crate::ResourceOperationRecord) -> Result<(), Error> {
     let crate::ResourceAction::ManagementIpv6Bond(op) = &r.action else {

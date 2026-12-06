@@ -448,12 +448,10 @@ impl ManagementNetworkOperation {
         ActionAvailability::Available
     }
     pub(crate) fn endpoint(&self, base: &Endpoint) -> Result<Endpoint, Error> {
-        let mut url = url::Url::parse(base.as_str()).map_err(|_| Error::InvalidEndpoint)?;
         let ip = self
             .recovery_address()
             .ok_or(Error::InvalidResourceCommand)?;
-        url.set_ip_host(ip).map_err(|_| Error::InvalidEndpoint)?;
-        Endpoint::parse(url.as_str())
+        base.with_ip_host(ip)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
