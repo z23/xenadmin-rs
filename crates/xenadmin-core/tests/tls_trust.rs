@@ -347,6 +347,8 @@ async fn cleartext_coordinator_redirect_does_not_receive_the_password() {
     };
     if captured.is_empty() && plain_task.is_finished() {
         plain_task.await.unwrap();
+    } else {
+        plain_task.abort();
     }
     let message = ready
         .expect_err("cleartext coordinator redirect")
@@ -433,4 +435,172 @@ async fn https_coordinator_redirect_is_still_followed() {
     member_task.await.unwrap();
     connection.close().await;
     coordinator_task.abort();
+}
+
+#[tokio::test]
+async fn cleartext_coordinator_redirect_on_session_get_record_does_not_receive_the_password() {
+    let password = "pool-password-not-for-cleartext";
+    let (member, member_tls, member_endpoint, member_pin) = pinned_server().await;
+    let plain = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redirect = format!("http://{}", plain.local_addr().unwrap());
+    assert!(Endpoint::parse(&redirect).is_ok());
+    let (capture_tx, capture_rx) = tokio::sync::oneshot::channel();
+    let plain_task = tokio::spawn(async move {
+        let Ok(Ok((mut stream, _))) = tokio::time::timeout(deadline(4), plain.accept()).await
+        else {
+            let _ = capture_tx.send(String::new());
+            return;
+        };
+        let Ok((header, body)) = tokio::time::timeout(deadline(2), request(&mut stream)).await
+        else {
+            let _ = capture_tx.send(String::new());
+            return;
+        };
+        let _ = capture_tx.send(format!("{header}{body}"));
+    });
+    let member_task = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (stream, _) = member.accept().await.unwrap();
+            let mut stream = member_tls.accept(stream).await.unwrap();
+            let (_, call) = request(&mut stream).await;
+            let response = match call["method"].as_str().unwrap() {
+                "session.login_with_password" => json!({"result":"OpaqueRef:tls-fixture"}),
+                "session.get_record" => {
+                    json!({"error":{"code":1,"message":"HOST_IS_SLAVE","data":[redirect]}})
+                }
+                other => panic!("unexpected fixture call: {other}"),
+            };
+            reply(&mut stream, &call["id"], response).await;
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let backend = Backend::with_state_directory(directory.path().into()).unwrap();
+    let mut options = ConnectionOptions::new(member_endpoint);
+    options.proxy = ProxyConfiguration::Direct;
+    options.certificate_fingerprint = Some(member_pin);
+    let connection = backend.connect(options, Credentials::new("fixture".into(), password.into()));
+    let ready = connection.wait_ready(deadline(5)).await;
+    member_task.await.unwrap();
+    let captured = match tokio::time::timeout(deadline(1), capture_rx).await {
+        Ok(Ok(body)) => body,
+        _ => String::new(),
+    };
+    if captured.is_empty() && plain_task.is_finished() {
+        plain_task.await.unwrap();
+    } else {
+        plain_task.abort();
+    }
+    let message = ready
+        .expect_err("cleartext coordinator redirect during session.get_record")
+        .to_string();
+    let saw_login = captured.contains("session.login_with_password");
+    let saw_password = captured.contains(password);
+    assert!(
+        !saw_login
+            && !saw_password
+            && message == "Enter an HTTPS host URL without credentials, a query, or a fragment",
+        "error={message} saw_login={saw_login} saw_password={saw_password} body={captured}"
+    );
+    connection.close().await;
+}
+
+#[tokio::test]
+async fn cleartext_coordinator_redirect_on_event_from_does_not_receive_the_password() {
+    let password = "pool-password-not-for-cleartext";
+    let (member, member_tls, member_endpoint, member_pin) = pinned_server().await;
+    let plain = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let redirect = format!("http://{}", plain.local_addr().unwrap());
+    assert!(Endpoint::parse(&redirect).is_ok());
+    let (capture_tx, capture_rx) = tokio::sync::oneshot::channel();
+    let plain_task = tokio::spawn(async move {
+        let Ok(Ok((mut stream, _))) = tokio::time::timeout(deadline(4), plain.accept()).await
+        else {
+            let _ = capture_tx.send(String::new());
+            return;
+        };
+        let Ok((header, body)) = tokio::time::timeout(deadline(2), request(&mut stream)).await
+        else {
+            let _ = capture_tx.send(String::new());
+            return;
+        };
+        let _ = capture_tx.send(format!("{header}{body}"));
+    });
+    let member_task = tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = member.accept().await else {
+                break;
+            };
+            let tls = member_tls.clone();
+            let redirect = redirect.clone();
+            tokio::spawn(async move {
+                let Ok(mut stream) = tls.accept(stream).await else {
+                    return;
+                };
+                let (_, call) = request(&mut stream).await;
+                let response = match call["method"].as_str().unwrap() {
+                    "session.login_with_password" => json!({"result":"OpaqueRef:tls-fixture"}),
+                    "session.get_record" => {
+                        json!({"error":{"code":1,"message":"MESSAGE_METHOD_UNKNOWN","data":[]}})
+                    }
+                    "event.from" if call["params"][2] == "" => {
+                        json!({"result":{"token":"initial", "events":[
+                            {"class":"pool","operation":"add","ref":"OpaqueRef:pool","snapshot":{"uuid":"11111111-1111-1111-1111-111111111111","name_label":"TLS fixture"}},
+                            {"class":"host","operation":"add","ref":"OpaqueRef:host","snapshot":{"uuid":"22222222-2222-2222-2222-222222222222","address":"127.0.0.1"}},
+                            {"class":"VM","operation":"add","ref":"OpaqueRef:vm","snapshot":{"uuid":"33333333-3333-3333-3333-333333333333","power_state":"Running"}}
+                        ]}})
+                    }
+                    "event.from" => {
+                        json!({"error":{"code":1,"message":"HOST_IS_SLAVE","data":[redirect]}})
+                    }
+                    "session.logout" => json!({"result":null}),
+                    other => panic!("unexpected fixture call: {other}"),
+                };
+                reply(&mut stream, &call["id"], response).await;
+            });
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let backend = Backend::with_state_directory(directory.path().into()).unwrap();
+    let mut options = ConnectionOptions::new(member_endpoint);
+    options.proxy = ProxyConfiguration::Direct;
+    options.certificate_fingerprint = Some(member_pin);
+    let connection = backend.connect(options, Credentials::new("fixture".into(), password.into()));
+    let _inventory = connection.wait_ready(deadline(5)).await.unwrap();
+    let mut snapshots = connection.watch();
+    let failed = tokio::time::timeout(deadline(5), async {
+        loop {
+            let snapshot = snapshots.borrow_and_update().clone();
+            if snapshot.state() == xenadmin_core::ConnectionState::Failed {
+                return snapshot;
+            }
+            if snapshots.changed().await.is_err() {
+                return snapshots.borrow().clone();
+            }
+        }
+    })
+    .await;
+    let captured = match tokio::time::timeout(deadline(1), capture_rx).await {
+        Ok(Ok(body)) => body,
+        _ => String::new(),
+    };
+    if captured.is_empty() && plain_task.is_finished() {
+        plain_task.await.unwrap();
+    } else {
+        plain_task.abort();
+    }
+    let saw_login = captured.contains("session.login_with_password");
+    let saw_password = captured.contains(password);
+    let snapshot = failed.unwrap_or_else(|_| {
+        panic!("connection never failed on cleartext redirect; saw_login={saw_login} saw_password={saw_password} body={captured}")
+    });
+    assert!(
+        !saw_login
+            && !saw_password
+            && snapshot.error()
+                == Some("Enter an HTTPS host URL without credentials, a query, or a fragment"),
+        "error={:?} saw_login={saw_login} saw_password={saw_password} body={captured}",
+        snapshot.error()
+    );
+    connection.close().await;
+    member_task.abort();
 }

@@ -182,7 +182,7 @@ fn client(
     endpoint: Endpoint,
     identity: Option<&crate::CertificateFingerprint>,
 ) -> Result<reqwest::Client, Error> {
-    let mut options = session.options().for_endpoint(endpoint);
+    let mut options = session.options().for_endpoint(endpoint)?;
     options.request_timeout = TRANSFER_REQUEST_TIMEOUT;
     options.client_with_peer_identity(identity)
 }

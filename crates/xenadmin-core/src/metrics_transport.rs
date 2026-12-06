@@ -179,7 +179,7 @@ pub(super) async fn fetch(
                 },
             )
             .append_pair("json", "true");
-        let client = session.options().for_endpoint(endpoint.clone()).client()?;
+        let client = session.options().for_endpoint(endpoint.clone())?.client()?;
         let mut response = client
             .get(url.clone())
             .header(reqwest::header::ACCEPT, "application/json")

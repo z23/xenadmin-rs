@@ -140,10 +140,10 @@ impl Session {
                 .await;
             let result = match result {
                 Err(Error::Coordinator(endpoint)) if follow_coordinator => {
-                    if !endpoint.as_str().starts_with("https://") {
+                    if !endpoint.is_https() {
                         return Err(Error::InvalidEndpoint);
                     }
-                    target = options.for_endpoint(endpoint);
+                    target = options.for_endpoint(endpoint)?;
                     continue;
                 }
                 Err(Error::Certificate) => return Err(Error::EndpointCertificate(target.endpoint)),
@@ -178,6 +178,7 @@ impl Session {
                 }
                 Err(
                     error @ (Error::Coordinator(_)
+                    | Error::InvalidEndpoint
                     | Error::Certificate
                     | Error::EndpointCertificate(_)
                     | Error::Closed),
@@ -254,7 +255,7 @@ impl Session {
 
     async fn rpc(&self, event: bool, method: &str, params: Vec<Value>) -> Result<Value, Error> {
         let value = self.rpc_envelope(event, method, params).await?;
-        let result = Self::rpc_result(value);
+        let result = self.rpc_result(value);
         if let Err(error) = &result
             && rpc_trace_enabled()
         {
@@ -263,7 +264,7 @@ impl Session {
         }
         result
     }
-    fn rpc_result(value: Value) -> Result<Value, Error> {
+    fn rpc_result(&self, value: Value) -> Result<Value, Error> {
         if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
             let code = error
                 .get("message")
@@ -278,6 +279,9 @@ impl Session {
                     .and_then(Value::as_str)
                 && let Ok(endpoint) = crate::Endpoint::parse(host)
             {
+                if self.options.endpoint.is_https() && !endpoint.is_https() {
+                    return Err(Error::InvalidEndpoint);
+                }
                 return Err(Error::Coordinator(endpoint));
             }
             return Err(Error::Api(safe_code.into()));
@@ -331,7 +335,7 @@ impl Session {
                 .ok_or(Error::Protocol("storage discovery payload unavailable"))?;
             return Ok(xml.into());
         }
-        Self::rpc_result(value)?
+        self.rpc_result(value)?
             .as_str()
             .filter(|v| v.len() <= 512 * 1024)
             .map(str::to_owned)

@@ -712,7 +712,7 @@ async fn tunnel(
             .map_err(|_| Error::ConsoleEndpoint)?;
     }
     let endpoint = crate::Endpoint::parse(&url[..url::Position::BeforePath])?;
-    let options = session.options().for_endpoint(endpoint.clone());
+    let options = session.options().for_endpoint(endpoint.clone())?;
     let socket = options.endpoint_socket(&endpoint).await?;
     let mut stream: Box<dyn Stream> = if url.scheme() == "https" {
         let tls = tokio_rustls::TlsConnector::from(Arc::new(options.tls_config()?));
