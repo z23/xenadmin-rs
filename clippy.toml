@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "url::Url::set_host", reason = "url::Url::set_host truncates unbracketed IPv6 addresses and normalizes legacy numeric IPv4 forms (issue #6); use Endpoint::with_host, Endpoint::with_https_host, or Endpoint::with_ip_host instead" },
+]

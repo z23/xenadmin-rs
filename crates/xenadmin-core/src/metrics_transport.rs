@@ -24,24 +24,10 @@ fn reference<'a>(value: impl Reads<'a, kind::Reference>) -> Result<&'a str, Erro
         })
         .ok_or(Error::Protocol("metrics target reference unavailable"))
 }
-fn origin(session: &Session, address: &str) -> Result<Endpoint, Error> {
-    let mut url =
-        Url::parse(session.options().endpoint.as_str()).map_err(|_| Error::MetricsEndpoint)?;
-    if let Ok(ip) = address.parse::<std::net::IpAddr>() {
-        url.set_ip_host(ip).map_err(|_| Error::MetricsEndpoint)?;
-    } else {
-        if address.is_empty()
-            || address.len() > 253
-            || !address
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
-        {
-            return Err(Error::MetricsEndpoint);
-        }
-        url.set_host(Some(address))
-            .map_err(|_| Error::MetricsEndpoint)?;
-    }
-    Endpoint::parse(url.as_str()).map_err(|_| Error::MetricsEndpoint)
+fn origin(endpoint: &Endpoint, address: &str) -> Result<Endpoint, Error> {
+    endpoint
+        .with_host(address)
+        .map_err(|_| Error::MetricsEndpoint)
 }
 pub(super) async fn resolve(
     session: &Session,
@@ -102,7 +88,7 @@ pub(super) async fn resolve(
     let endpoint = if inventory.coordinator == Some(id) {
         session.options().endpoint.clone()
     } else {
-        origin(session, address)?
+        origin(&session.options().endpoint, address)?
     };
     Ok(Route {
         host: id,
@@ -144,10 +130,12 @@ pub(super) fn redirect(
     let endpoint = Endpoint::parse(&redirected[..url::Position::BeforePath])
         .map_err(|_| Error::MetricsEndpoint)?;
     if endpoint != session.options().endpoint
-        && !inventory
-            .hosts
-            .values()
-            .any(|host| origin(session, &host.address).ok().as_ref() == Some(&endpoint))
+        && !inventory.hosts.values().any(|host| {
+            origin(&session.options().endpoint, &host.address)
+                .ok()
+                .as_ref()
+                == Some(&endpoint)
+        })
     {
         return Err(Error::MetricsEndpoint);
     }
@@ -236,4 +224,33 @@ pub(super) async fn fetch(
         return Ok(bytes);
     }
     Err(Error::MetricsEndpoint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_keeps_requested_host_and_rejects_legacy_ipv4_forms() {
+        let base = Endpoint::parse("https://coordinator.example").unwrap();
+        assert_eq!(
+            origin(&base, "fd00::10").unwrap().as_str(),
+            "https://[fd00::10]/"
+        );
+        assert_eq!(
+            origin(&base, "[fd00::10]").unwrap().as_str(),
+            "https://[fd00::10]/"
+        );
+        assert_eq!(
+            origin(&base, "member.example").unwrap().as_str(),
+            "https://member.example/"
+        );
+        for bad in ["127.1", "2130706433", "0x7f000001"] {
+            assert!(
+                matches!(origin(&base, bad), Err(Error::MetricsEndpoint)),
+                "{bad} unexpectedly produced {:?}",
+                origin(&base, bad)
+            );
+        }
+    }
 }

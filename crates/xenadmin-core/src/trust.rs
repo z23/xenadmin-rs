@@ -52,6 +52,79 @@ impl Endpoint {
     pub(crate) fn rpc_url(&self) -> Url {
         self.0.join("jsonrpc").expect("validated base URL")
     }
+    pub(crate) fn with_ip_host(&self, ip: std::net::IpAddr) -> Result<Self, Error> {
+        let mut target = self.0.clone();
+        target.set_ip_host(ip).map_err(|_| Error::InvalidEndpoint)?;
+        Self::parse(target.as_str())
+    }
+    pub(crate) fn with_host(&self, address: &str) -> Result<Self, Error> {
+        self.rewrite_host(address, false)
+    }
+    pub(crate) fn with_https_host(&self, address: &str) -> Result<Self, Error> {
+        self.rewrite_host(address, true)
+    }
+    fn rewrite_host(&self, address: &str, force_https_443: bool) -> Result<Self, Error> {
+        if same_host(&self.0, address) {
+            return Ok(self.clone());
+        }
+        let mut target = self.0.clone();
+        if let Some(ip) = ip_address(address) {
+            target.set_ip_host(ip).map_err(|_| Error::InvalidEndpoint)?;
+        } else if is_hostname(address) {
+            #[allow(clippy::disallowed_methods)]
+            target
+                .set_host(Some(address))
+                .map_err(|_| Error::InvalidEndpoint)?;
+        } else {
+            return Err(Error::InvalidEndpoint);
+        }
+        if force_https_443 {
+            target
+                .set_scheme("https")
+                .map_err(|_| Error::InvalidEndpoint)?;
+            target
+                .set_port(Some(443))
+                .map_err(|_| Error::InvalidEndpoint)?;
+        }
+        let rewritten = Self::parse(target.as_str())?;
+        if !same_host(&rewritten.0, address) {
+            return Err(Error::InvalidEndpoint);
+        }
+        Ok(rewritten)
+    }
+}
+
+fn ip_address(address: &str) -> Option<std::net::IpAddr> {
+    if let Ok(ip) = address.parse() {
+        return Some(ip);
+    }
+    address
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .and_then(|inner| inner.parse().ok())
+}
+
+fn is_hostname(address: &str) -> bool {
+    !address.is_empty()
+        && address.len() <= 253
+        && !address.contains('/')
+        && address
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+}
+
+fn same_host(url: &Url, address: &str) -> bool {
+    let Some(host) = url.host() else {
+        return false;
+    };
+    if let Some(ip) = ip_address(address) {
+        return match (host, ip) {
+            (url::Host::Ipv4(found), std::net::IpAddr::V4(want)) => found == want,
+            (url::Host::Ipv6(found), std::net::IpAddr::V6(want)) => found == want,
+            _ => false,
+        };
+    }
+    matches!(host, url::Host::Domain(name) if name.eq_ignore_ascii_case(address))
 }
 
 impl TryFrom<String> for Endpoint {
@@ -485,5 +558,35 @@ mod tests {
     fn credentials_debug_never_exposes_passwords() {
         let value = Credentials::new("operator".into(), "do-not-print".into());
         assert_eq!(format!("{value:?}"), "Credentials([redacted])");
+    }
+    #[test]
+    fn endpoint_with_host_keeps_requested_address_and_rejects_ambiguous_forms() {
+        let base = Endpoint::parse("https://coordinator.example:8443").unwrap();
+        assert_eq!(
+            base.with_host("fd00::10").unwrap().as_str(),
+            "https://[fd00::10]:8443/"
+        );
+        assert_eq!(
+            base.with_host("[fd00::10]").unwrap().as_str(),
+            "https://[fd00::10]:8443/"
+        );
+        assert_eq!(
+            base.with_host("Member.Example").unwrap().as_str(),
+            "https://member.example:8443/"
+        );
+        assert_eq!(
+            base.with_https_host("fd00::10").unwrap().as_str(),
+            "https://[fd00::10]/"
+        );
+        assert_eq!(
+            base.with_https_host("coordinator.example")
+                .unwrap()
+                .as_str(),
+            "https://coordinator.example:8443/"
+        );
+        for bad in ["127.1", "2130706433", "0x7f000001", "bad/host", ""] {
+            assert!(base.with_host(bad).is_err(), "{bad}");
+            assert!(base.with_https_host(bad).is_err(), "{bad}");
+        }
     }
 }
