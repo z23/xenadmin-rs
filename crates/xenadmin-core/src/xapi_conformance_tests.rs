@@ -492,3 +492,45 @@ fn the_names_of_views_and_their_methods_are_the_generators() {
     assert!(typed("VM ref set") && typed("bool") && typed("(string -> string) map"));
     assert!(typed("enum vm_power_state") && typed("host ref") && !typed("VM record"));
 }
+
+#[test]
+fn secret_id_matches_all_uuid_spellings_and_canonical_is_never_compared() {
+    let id = crate::SecretId::parse("00000000-0000-0000-0000-0000000000ab").unwrap();
+    assert!(id.matches_str(&id.canonical()));
+    assert!(id.matches_str(&id.canonical().to_ascii_uppercase()));
+    assert!(id.matches_str(&id.uuid().simple().to_string()));
+    assert!(id.matches_str(&format!("urn:uuid:{}", id.canonical())));
+    assert!(id.matches_str(&format!("{{{}}}", id.canonical())));
+    assert!(!id.matches_str("00000000-0000-0000-0000-0000000000ac"));
+    assert!(!id.matches_str("not-a-uuid"));
+
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut outbound = 0usize;
+    let mut violations = Vec::new();
+    for entry in std::fs::read_dir(&directory).unwrap() {
+        let path = entry.unwrap().path();
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !file.ends_with(".rs") || file.ends_with("tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (index, line) in text.lines().enumerate() {
+            if !line.contains(".canonical()") {
+                continue;
+            }
+            outbound += 1;
+            if line.contains("==") || line.contains("!=") {
+                violations.push(format!("{file}:{}: {}", index + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "compare SecretId values with SecretId::matches_str / SecretId::parse, not .canonical():\n  {}",
+        violations.join("\n  ")
+    );
+    assert!(
+        outbound >= 3,
+        "expected outbound SecretId::canonical() sites, found {outbound}"
+    );
+}

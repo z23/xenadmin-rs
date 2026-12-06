@@ -18,6 +18,10 @@ macro_rules! identity {
                 Uuid::parse_str(value).map(Self)
             }
 
+            pub fn matches_str(self, value: &str) -> bool {
+                Self::parse(value).ok() == Some(self)
+            }
+
             pub fn uuid(self) -> Uuid {
                 self.0
             }
@@ -44,7 +48,38 @@ identity!(VmId);
 identity!(SnapshotId);
 identity!(SubjectId);
 identity!(RoleId);
-identity!(SecretId);
+
+/// XAPI Secret UUID. Intentionally does not implement `Display` so callers cannot compare a
+/// config value against `id.to_string()` and miss URN, braced, simple, or uppercase UUID
+/// spellings; use `SecretId::matches_str` / `SecretId::parse` when inspecting host values and
+/// `SecretId::canonical` only when sending a UUID or formatting a label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretId(Uuid);
+
+impl SecretId {
+    pub fn parse(value: &str) -> Result<Self, uuid::Error> {
+        Uuid::parse_str(value).map(Self)
+    }
+
+    pub fn matches_str(self, value: &str) -> bool {
+        Self::parse(value).ok() == Some(self)
+    }
+
+    pub fn uuid(self) -> Uuid {
+        self.0
+    }
+
+    pub fn canonical(self) -> String {
+        self.0.to_string()
+    }
+}
+
+impl From<Uuid> for SecretId {
+    fn from(value: Uuid) -> Self {
+        Self(value)
+    }
+}
 
 #[path = "model_inventory.rs"]
 mod inventory;

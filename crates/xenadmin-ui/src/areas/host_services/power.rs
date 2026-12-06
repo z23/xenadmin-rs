@@ -364,7 +364,7 @@ pub fn summary(c: &HostPowerConfiguration) -> String {
         HostPowerSettings::Ipmi { address, username } => format!(
             "IPMI at {address}, user {username}, Secret {}",
             c.secret
-                .map(|v| v.to_string())
+                .map(xenadmin_core::SecretId::canonical)
                 .unwrap_or_else(|| "unknown".into())
         ),
     }
@@ -391,7 +391,7 @@ pub fn lines(op: &HostPowerOperation) -> Vec<String> {
             CONFIGURE_UNCERTAIN.into(),
         ],
         HostPowerOperation::CleanupSecret { operation, secret } => vec![
-            format!("Remove retained Secret {secret}"),
+            format!("Remove retained Secret {}", secret.canonical()),
             format!("Original operation {operation}"),
             CLEANUP_EFFECT.into(),
         ],

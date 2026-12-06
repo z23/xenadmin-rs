@@ -16,13 +16,23 @@ pub(super) fn require(ok: bool, message: &'static str) -> Result<(), Error> {
         Err(Error::Protocol(message))
     }
 }
-pub(super) fn identifies(value: &str, id: SecretId) -> bool {
-    SecretId::parse(value).ok() == Some(id)
+pub(super) fn config_mentions_secret(
+    config: &serde_json::Map<String, Value>,
+    secrets: &[SecretId],
+    max_value_len: usize,
+) -> Option<bool> {
+    for value in config.values() {
+        let value = value.as_str().filter(|v| v.len() <= max_value_len)?;
+        if secrets.iter().any(|id| id.matches_str(value)) {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 pub(super) async fn secret_reference(session: &Session, id: SecretId) -> Result<String, Error> {
     xapi::reply_reference(
         &session
-            .send(calls::secret::GetByUuid(&id.to_string()))
+            .send(calls::secret::GetByUuid(&id.canonical()))
             .await?,
     )
     .map(xenadmin_xapi::OpaqueRef::into_string)
@@ -196,7 +206,7 @@ pub(super) async fn arguments(
             "Storage credentials changed",
         )?;
         owned(session, record.id, step.kind, id).await?;
-        config.insert(step.kind.password_key().into(), json!(id.to_string()));
+        config.insert(step.kind.password_key().into(), json!(id.canonical()));
         config.insert(step.kind.username_key().into(), json!(&*entry.username));
     }
     Ok((method, args))
@@ -370,18 +380,13 @@ pub(super) async fn unused(session: &Session, id: SecretId) -> Result<(), Error>
                     .ok_or(Error::Protocol(
                         "Storage Secret consumer configuration unavailable",
                     ))?;
-            for value in config.values() {
-                let value = value
-                    .as_str()
-                    .filter(|v| v.len() <= 4096)
-                    .ok_or(Error::Protocol(
-                        "Storage Secret consumer configuration is invalid",
-                    ))?;
-                require(
-                    !identifies(value, id),
-                    "Secret is still referenced by storage; it was not deleted",
-                )?;
-            }
+            let referenced = config_mentions_secret(config, &[id], 4096).ok_or(Error::Protocol(
+                "Storage Secret consumer configuration is invalid",
+            ))?;
+            require(
+                !referenced,
+                "Secret is still referenced by storage; it was not deleted",
+            )?;
         }
     }
     Ok(())

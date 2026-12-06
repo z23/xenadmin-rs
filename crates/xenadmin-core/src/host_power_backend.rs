@@ -102,7 +102,7 @@ pub(super) fn arguments(
     Ok(match settings {
         HostPowerSettings::Disabled | HostPowerSettings::WakeOnLan => json!({}),
         HostPowerSettings::Ipmi { address, username } => {
-            json!({"power_on_ip":address.to_string(),"power_on_user":username,"power_on_password_secret":secret.ok_or(Error::Journal)?.to_string()})
+            json!({"power_on_ip":address.to_string(),"power_on_user":username,"power_on_password_secret":secret.ok_or(Error::Journal)?.canonical()})
         }
     })
 }
@@ -170,18 +170,13 @@ async fn no_host_consumer(
             .ok_or(Error::Protocol(
                 "Host Secret consumer configuration unavailable",
             ))?;
-        for value in config.values() {
-            let value = value
-                .as_str()
-                .filter(|v| v.len() <= 4096)
-                .ok_or(Error::Protocol(
-                    "Host Secret consumer configuration invalid",
-                ))?;
-            require(
-                !secrets::identifies(value, id),
-                "Secret is still referenced by a host; it was not deleted",
-            )?;
-        }
+        let referenced = secrets::config_mentions_secret(config, &[id], 4096).ok_or(
+            Error::Protocol("Host Secret consumer configuration invalid"),
+        )?;
+        require(
+            !referenced,
+            "Secret is still referenced by a host; it was not deleted",
+        )?;
     }
     require(
         excluded.is_none() || excluded_count == 1,

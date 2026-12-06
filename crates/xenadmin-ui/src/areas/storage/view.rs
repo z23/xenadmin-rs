@@ -334,7 +334,11 @@ fn change(apply: impl Fn(&mut Editor) + 'static) -> impl Fn(&mut Model) + 'stati
 fn body(m: &Model, e: &Editor) -> Vec<Block> {
     let state = if let Some((_, source, secrets)) = &e.cleanup_review {
         let mut lines = vec![format!("Source operation: {source}")];
-        lines.extend(secrets.iter().map(|id| format!("Temporary Secret: {id}")));
+        lines.extend(
+            secrets
+                .iter()
+                .map(|id| format!("Temporary Secret: {}", id.canonical())),
+        );
         lines.push("Deletes only the selected operation's owned, unused temporary Secrets. The backend refuses cleanup when provisioning may still be active or any storage configuration still references a Secret. Attachment-owned credential copies are preserved.".into());
         blocks![review("storage-cleanup-review", lines)]
     } else if let Some((_, target, operation)) = &e.review {
@@ -1119,7 +1123,7 @@ fn retained(m: &Model, e: &Editor) -> Vec<Block> {
                 .storage_secrets
                 .iter()
                 .filter(|v| !v.cleaned)
-                .map(|v| caption(format!("Secret {}", v.secret)))
+                .map(|v| caption(format!("Secret {}", v.secret.canonical())))
                 .collect();
             blocks![
                 caption(format!(

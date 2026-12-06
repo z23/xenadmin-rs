@@ -315,7 +315,7 @@ async fn verify_clone(
                 .ok_or(Error::ResourceConflict)?;
             require(
                 !p.secrets_before.contains(&id)
-                    && actual.get(k) != Some(value)
+                    && !value.as_str().is_some_and(|raw| id.matches_str(raw))
                     && !secrets.contains(&id),
                 "Attachment credentials were not independently cloned",
             )?;
@@ -356,20 +356,25 @@ async fn verify_clone(
         if PbdRecord::new(&other).uuid() == PbdRecord::new(v).uuid() {
             continue;
         }
-        for value in config(&other)?.values() {
-            require(
-                !secrets.iter().any(|id| value == &json!(id.to_string())),
-                "A cloned storage credential has another attachment consumer",
-            )?;
-        }
+        let referenced =
+            super::storage_auth_backend::config_mentions_secret(config(&other)?, &secrets, 65536)
+                .ok_or(Error::ResourceConflict)?;
+        require(
+            !referenced,
+            "A cloned storage credential has another attachment consumer",
+        )?;
     }
     for (class, field) in [("SR", "sm_config"), ("host", "power_on_config")] {
         for other in records(s, class, 10000).await?.values() {
-            let values = other[field].as_object().ok_or(Error::ResourceConflict)?;
+            let values = other[field]
+                .as_object()
+                .filter(|m| m.len() <= 128)
+                .ok_or(Error::ResourceConflict)?;
+            let referenced =
+                super::storage_auth_backend::config_mentions_secret(values, &secrets, 4096)
+                    .ok_or(Error::ResourceConflict)?;
             require(
-                !values
-                    .values()
-                    .any(|v| secrets.iter().any(|id| v == &json!(id.to_string()))),
+                !referenced,
                 "Cloned credential has another storage or host consumer",
             )?;
         }

@@ -155,7 +155,7 @@ async fn ipmi_uses_server_secret_then_disabled_mode_replaces_and_removes_old_sec
     let secret = r.host_power_secret.as_ref().unwrap().secret;
     assert_eq!(
         data.lock().unwrap()["host"]["power_on_config"]["power_on_password_secret"],
-        secret.to_string()
+        secret.canonical()
     );
     privacy(d.path(), &r);
     let op = c
@@ -249,7 +249,7 @@ async fn changed_review_or_shared_old_secret_is_refused_before_change() {
         } else {
             let r = done(&submit(&c)).await;
             let secret = r.host_power_secret.as_ref().unwrap().secret;
-            data.lock().unwrap().insert("host-other".into(),json!({"uuid":"44444444-4444-4444-4444-444444444444","power_on_config":{"power_on_password_secret":secret.to_string()}}));
+            data.lock().unwrap().insert("host-other".into(),json!({"uuid":"44444444-4444-4444-4444-444444444444","power_on_config":{"power_on_password_secret":secret.canonical()}}));
             let op = c
                 .configure_host_power(
                     OperationId::new(),
@@ -381,7 +381,7 @@ async fn retained_secret_cleanup_refuses_a_new_storage_consumer() {
     let r = done(&submit(&c)).await;
     let r = recheck(&c, r.id).await;
     let secret = r.host_power_secret.as_ref().unwrap().secret;
-    data.lock().unwrap().insert("PBD-consumer".into(),json!({"uuid":"44444444-4444-4444-4444-444444444444","device_config":{"credential_secret":secret.to_string()}}));
+    data.lock().unwrap().insert("PBD-consumer".into(),json!({"uuid":"44444444-4444-4444-4444-444444444444","device_config":{"credential_secret":secret.canonical()}}));
     let cleanup = c
         .submit_resource(
             OperationId::new(),
@@ -421,9 +421,9 @@ async fn host_cleanup_spelling(spelling: &str) -> String {
     let r = recheck(&c, r.id).await;
     assert_eq!(r.state, OperationState::PartiallyCompleted, "{}", r.detail);
     let secret = r.host_power_secret.as_ref().unwrap().secret;
-    assert_eq!(secret.to_string(), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    assert_eq!(secret.canonical(), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     data.lock().unwrap().get_mut("host").unwrap()["power_on_config"] =
-        json!({"power_on_password_secret": spelled(&secret.to_string(), spelling)});
+        json!({"power_on_password_secret": spelled(&secret.canonical(), spelling)});
     let cleanup = c
         .submit_resource(
             OperationId::new(),
