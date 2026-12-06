@@ -347,6 +347,8 @@ async fn cleartext_coordinator_redirect_does_not_receive_the_password() {
     };
     if captured.is_empty() && plain_task.is_finished() {
         plain_task.await.unwrap();
+    } else {
+        plain_task.abort();
     }
     let message = ready
         .expect_err("cleartext coordinator redirect")
@@ -485,6 +487,8 @@ async fn cleartext_coordinator_redirect_on_session_get_record_does_not_receive_t
     };
     if captured.is_empty() && plain_task.is_finished() {
         plain_task.await.unwrap();
+    } else {
+        plain_task.abort();
     }
     let message = ready
         .expect_err("cleartext coordinator redirect during session.get_record")
@@ -565,10 +569,12 @@ async fn cleartext_coordinator_redirect_on_event_from_does_not_receive_the_passw
     let mut snapshots = connection.watch();
     let failed = tokio::time::timeout(deadline(5), async {
         loop {
-            snapshots.changed().await.unwrap();
-            let snapshot = snapshots.borrow().clone();
+            let snapshot = snapshots.borrow_and_update().clone();
             if snapshot.state() == xenadmin_core::ConnectionState::Failed {
                 return snapshot;
+            }
+            if snapshots.changed().await.is_err() {
+                return snapshots.borrow().clone();
             }
         }
     })
@@ -579,6 +585,8 @@ async fn cleartext_coordinator_redirect_on_event_from_does_not_receive_the_passw
     };
     if captured.is_empty() && plain_task.is_finished() {
         plain_task.await.unwrap();
+    } else {
+        plain_task.abort();
     }
     let saw_login = captured.contains("session.login_with_password");
     let saw_password = captured.contains(password);
