@@ -10,3 +10,6 @@ libc = "0.2"
 
 [lints.rust]
 unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"

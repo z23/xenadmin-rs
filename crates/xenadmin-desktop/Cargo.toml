@@ -35,9 +35,9 @@ required-features = ["scenes"]
 # feature leaves both out.
 scenes = ["gpui-kit/test-support", "dep:serde_json"]
 
-# Not `workspace = true`: the workspace forbids unsafe, and the console's
-# foreign-display wrapper is the one place that uses it. The allow is on
-# `ForeignKeyboard::from_foreign_display`. xenadmin-core keeps `forbid`.
+# Not `workspace = true`: the workspace forbids unsafe, while the Wayland foreign-display
+# wrappers need `unsafe_code = "deny"` with per-function allows tracked in
+# `scripts/workspace_policy.py`. Keep workspace clippy lints in parity here.
 [lints.rust]
 unsafe_code = "deny"
 
