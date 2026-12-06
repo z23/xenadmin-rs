@@ -140,9 +140,19 @@ class WorkspacePolicyTests(unittest.TestCase):
         self.assertTrue(any("gpui-fast" in e for e in errors), errors)
 
         members = minimal_members()
+        members["crates/xenadmin-desktop/Cargo.toml"]["dependencies"]["gpui-kit"] = "0.9.1"
+        errors = wp.check_manifests(minimal_root(), members)
+        self.assertTrue(any("exact `=` pin" in e for e in errors), errors)
+
+        members = minimal_members()
         members["crates/xenadmin-desktop/Cargo.toml"]["features"] = {"extra": ["gpui-kit/syntect"]}
         errors = wp.check_manifests(minimal_root(), members)
         self.assertTrue(any("syntect" in e for e in errors), errors)
+
+        members = minimal_members()
+        members["crates/xenadmin-desktop/Cargo.toml"]["features"] = {"extra": ["gpui-kit?/decimal"]}
+        errors = wp.check_manifests(minimal_root(), members)
+        self.assertTrue(any("decimal" in e for e in errors), errors)
 
     def test_direct_gpui_dependency_in_desktop_fails(self) -> None:
         members = minimal_members()
@@ -189,6 +199,10 @@ class WorkspacePolicyTests(unittest.TestCase):
 
             extra = root / "crates/xenadmin-desktop/src/new_unsafe.rs"
             extra.write_text("#[allow(unsafe_code)]\nfn f() {}\n", encoding="utf-8")
+            errors = wp.check_unsafe_allows(root, members)
+            self.assertTrue(any("new_unsafe.rs" in e for e in errors), errors)
+
+            extra.write_text("#[expect(unsafe_code)]\nfn f() {}\n", encoding="utf-8")
             errors = wp.check_unsafe_allows(root, members)
             self.assertTrue(any("new_unsafe.rs" in e for e in errors), errors)
 

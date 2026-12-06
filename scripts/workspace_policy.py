@@ -36,7 +36,7 @@ EXPECTED_UNSAFE_ALLOWS: dict[str, int] = {
 
 TOOLKIT_EXACT = frozenset({"gpui", "rune", "winit", "wayland-client", "wayland-protocols"})
 TOOLKIT_PREFIXES = ("gpui-", "gpui_", "rune-", "rune_")
-ALLOW_UNSAFE_RE = re.compile(r"#!?\s*\[\s*allow\s*\([^)]*\bunsafe_code\b[^)]*\)\s*\]")
+ALLOW_UNSAFE_RE = re.compile(r"#!?\s*\[\s*(?:allow|expect)\s*\([^)]*\bunsafe_code\b[^)]*\)\s*\]")
 
 
 def is_rune_crate(name: str) -> bool:
@@ -170,11 +170,16 @@ def check_manifests(root_manifest: dict[str, Any], member_manifests: dict[str, d
                     errors.append(
                         f"{rel_path}: {name} must set `[lints.rust] unsafe_code = \"deny\"` (or \"forbid\")"
                     )
-                dbg_lvl = lint_level(lints.get("clippy", {}).get("dbg_macro"))
-                if dbg_lvl != "deny":
-                    errors.append(
-                        f"{rel_path}: {name} opts out of `[lints] workspace = true` and is missing `[lints.clippy] dbg_macro = \"deny\"`; add `[lints.clippy]\\ndbg_macro = \"deny\"`"
-                    )
+                ws_clippy = ws_lints.get("clippy", {})
+                member_clippy = lints.get("clippy", {})
+                for lint_name, expected_spec in sorted(ws_clippy.items()):
+                    expected_lvl = lint_level(expected_spec)
+                    if expected_lvl is None:
+                        continue
+                    if lint_level(member_clippy.get(lint_name)) != expected_lvl:
+                        errors.append(
+                            f"{rel_path}: {name} opts out of `[lints] workspace = true` and is missing `[lints.clippy] {lint_name} = \"{expected_lvl}\"`; add `[lints.clippy]\\n{lint_name} = \"{expected_lvl}\"`"
+                        )
 
         # Check forbidden gpui-kit features and direct gpui dependencies in every dependency section.
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
@@ -184,7 +189,12 @@ def check_manifests(root_manifest: dict[str, Any], member_manifests: dict[str, d
                     f"{rel_path}: [{section}] must not depend directly on `gpui`; depend on `gpui-kit` instead"
                 )
             kit_spec = deps.get("gpui-kit")
-            if isinstance(kit_spec, dict):
+            if isinstance(kit_spec, str):
+                if not kit_spec.startswith("="):
+                    errors.append(
+                        f"{rel_path}: [{section}].gpui-kit must use `workspace = true` or an exact `=` pin"
+                    )
+            elif isinstance(kit_spec, dict):
                 bad = sorted(set(kit_spec.get("features", [])) & FORBIDDEN_GPUI_KIT_FEATURES)
                 if bad:
                     errors.append(
@@ -197,7 +207,7 @@ def check_manifests(root_manifest: dict[str, Any], member_manifests: dict[str, d
 
         for feat_name, feat_values in manifest.get("features", {}).items():
             for item in feat_values:
-                if isinstance(item, str) and item.startswith("gpui-kit/"):
+                if isinstance(item, str) and item.startswith(("gpui-kit/", "gpui-kit?/")):
                     feat = item.split("/", 1)[1]
                     if feat in FORBIDDEN_GPUI_KIT_FEATURES:
                         errors.append(
